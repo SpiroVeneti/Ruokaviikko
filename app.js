@@ -147,7 +147,7 @@ async function testConnection(){
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&ghOn()&&Date.now()-(S.lastSync||0)>60000)pull(false)});
 
 /* ---------- family: who eats, how much each person needs (saved in family.json in the private data repo) ---------- */
-const FAM_REF=2000,FAM_ACT={low:1.2,light:1.375,active:1.55,very:1.725},FAM_GOALS=["lose","muscle","maintain","fit"];
+const FAM_REF=2000,FAM_ACT={low:1.2,light:1.375,mod:1.465,active:1.55,very:1.725,extra:1.9},FAM_GOALS=["lose","muscle","maintain","fit"];
 S.fam={members:[],gone:{},sel:{v:"all",upd:0}};
 function famNorm(f){f=f||{};return {members:Array.isArray(f.members)?f.members.filter(m=>m&&m.id):[],gone:f.gone||{},sel:f.sel||{v:"all",upd:0}}}
 function mergeFam(remote,local){
@@ -159,23 +159,26 @@ function saveFamily(){queueSave("family.json",()=>clone(S.fam),mergeFam)}
 function famOn(){return S.fam.members.length>0}
 function famOne(){return S.fam.members.length>1?S.fam.members.find(m=>m.id===S.fam.sel.v)||null:null}
 function famEaters(slot){const o=famOne(),e=o?[o]:S.fam.members;if(slot!=="lunch")return e;const b=e.filter(hasBox);return b.length?b:e}
+/* Activity for children aged 1-17: FAO/WHO/UNU 2001 levels by age (boys, girls). From age 6 the least active need 15 % less and the most active 15 % more. */
+const KID_PAL=[[1.45,1.45,1.45,1.5,1.55,1.55,1.6,1.65,1.65,1.7,1.75,1.8,1.8,1.85,1.85,1.85,1.85],[1.4,1.4,1.45,1.5,1.55,1.55,1.6,1.65,1.65,1.7,1.75,1.75,1.75,1.75,1.75,1.75,1.7]],KID_ACT={low:0.85,light:0.925,mod:1,active:1,very:1.15,extra:1.15};
 /* Adults: Mifflin-St Jeor. Under 18: Schofield by weight, never a deficit or surplus. */
 function famNeed(m){
-  const a=+m.age,h=+m.height,w=+m.weight,kid=a<18;let bmr;
+  const a=+m.age,h=+m.height,w=+m.weight,kid=a<18;let bmr,pal=FAM_ACT[m.act]||FAM_ACT.light;
   if(kid){const M=a<3?[59.512,-30.4]:a<10?[22.706,504.3]:[17.686,658.2],F=a<3?[58.317,-31.1]:a<10?[20.315,485.9]:[13.384,692.6];
-    const x=M[0]*w+M[1],y=F[0]*w+F[1];bmr=m.sex==="m"?x:m.sex==="f"?y:(x+y)/2}
+    const x=M[0]*w+M[1],y=F[0]*w+F[1];bmr=m.sex==="m"?x:m.sex==="f"?y:(x+y)/2;
+    const i=Math.max(0,Math.min(16,Math.floor(a)-1)),pm=KID_PAL[0][i],pf=KID_PAL[1][i];pal=(m.sex==="m"?pm:m.sex==="f"?pf:(pm+pf)/2)*(a<6?1:KID_ACT[m.act]||KID_ACT.light)}
   else bmr=10*w+6.25*h-5*a+(m.sex==="m"?5:m.sex==="f"?-161:-78);
   const bmi=w/Math.pow(h/100,2);let g=kid?[]:goalsOf(m);const thin=!kid&&bmi<18.5&&g.includes("lose");if(thin)g=g.filter(x=>x!=="lose");
   const lose=g.includes("lose"),mus=g.includes("muscle"),fit=g.includes("fit"),keep=g.includes("maintain");
-  let kcal=bmr*(FAM_ACT[m.act]||FAM_ACT.light);
-  /* Losing fat and building muscle together: a smaller cut and more protein. Never more than 500 kcal below need, never under the resting need. */
-  if(lose)kcal=Math.max(bmr,kcal*(mus?0.9:0.85),kcal-500);else if(mus&&!keep)kcal*=1.1;
+  const maint=bmr*pal;let kcal=maint;
+  /* Losing fat and building muscle together: a smaller cut and more protein. Never more than 500 kcal below need, never under the resting need or 1200 kcal. */
+  if(lose)kcal=Math.max(bmr,Math.min(1200,maint),kcal*(mus?0.9:0.85),kcal-500);else if(mus&&!keep)kcal*=1.1;
   const refW=kid?w:Math.min(w,25*Math.pow(h/100,2));
   kcal=Math.round(kcal/10)*10;
   const protein=Math.round(refW*(kid?1.1:lose&&mus?2:mus?1.8:lose?1.6:fit?1.4:1.2));
   const fat=Math.round(kcal*(fit&&!lose?0.27:0.3)/9),carbs=Math.max(0,Math.round((kcal-protein*4-fat*9)/4));
   const fiber=kid?Math.round(kcal*0.004184*2.5):m.sex==="m"?35:m.sex==="f"?25:30;
-  return {kcal,protein,carbs,fat,fiber,portion:Math.max(0.3,Math.round(kcal/FAM_REF*20)/20),kid,thin}}
+  return {kcal,maint:Math.round(maint/10)*10,protein,carbs,fat,fiber,portion:Math.max(0.3,Math.round(kcal/FAM_REF*20)/20),kid,thin}}
 function goalsOf(m){const g=Array.isArray(m.goals)?m.goals.filter(x=>FAM_GOALS.includes(x)):[];return g.length?g:[FAM_GOALS.includes(m.goal)?m.goal:"maintain"]}
 function setGoals(m,g){if(!g.length)g=["maintain"];m.goals=FAM_GOALS.filter(x=>g.includes(x));m.goal=g.includes("lose")?"lose":g.includes("muscle")?"muscle":"maintain"}
 function togGoal(m,v){let g=goalsOf(m);if(g.includes(v))g=g.filter(x=>x!==v);else{g=g.concat(v);if(v==="lose")g=g.filter(x=>x!=="maintain");if(v==="maintain")g=g.filter(x=>x!=="lose")}setGoals(m,g)}
@@ -227,14 +230,14 @@ function ovPeople(){
   return h+'<button class="btn" data-a="person">+ '+t("addPerson")+'</button><p class="small" style="margin:12px 4px">'+t("famNote")+"</p></div></div>"}
 function famDraft(){const d=S.ov.d,n=x=>parseFloat(String(x==null?"":x).replace(",","."));return Object.assign({},d,{name:String(d.name||"").trim().slice(0,24),age:n(d.age),height:n(d.height),weight:n(d.weight)})}
 function famValid(m){return m.age>=1&&m.age<=110&&m.height>=50&&m.height<=230&&m.weight>=5&&m.weight<=300}
-function famPreview(){const m=famDraft();if(!famValid(m))return t("famFill");const n=famNeed(m);return "<b>"+famNeedText(m)+"</b><br>"+n.carbs+" g "+t("carbs")+" · "+n.fat+" g "+t("fat")+(n.kid?"<br>"+t("kidNote"):n.thin?"<br>"+t("thinNote"):goalsOf(m).includes("lose")&&goalsOf(m).includes("muscle")?"<br>"+t("recompNote"):"")}
+function famPreview(){const m=famDraft();if(!famValid(m))return t("famFill");const n=famNeed(m);return "<b>"+famNeedText(m)+"</b><br>"+n.carbs+" g "+t("carbs")+" · "+n.fat+" g "+t("fat")+(n.kid?"":"<br>"+t("keepAt").replace("{k}",n.maint)+(n.kcal===n.maint?"":" · "+t(n.kcal<n.maint?"cutBy":"addBy").replace("{k}",Math.abs(n.kcal-n.maint)).replace("{p}",Math.round(Math.abs(n.kcal/n.maint-1)*100))))+(n.kid?"<br>"+t("kidNote"):n.thin?"<br>"+t("thinNote"):goalsOf(m).includes("lose")&&goalsOf(m).includes("muscle")?"<br>"+t("recompNote"):"")}
 function ovPerson(){
   const d=S.ov.d,f=(k,l,a)=>'<div class="field"><label for="pd_'+k+'">'+l+'</label><input id="pd_'+k+'" '+a+' autocomplete="off" value="'+esc(d[k]==null?"":d[k])+'" data-in="pd" data-k="'+k+'"></div>';
   const seg=(k,o)=>'<div class="chips" style="margin-bottom:14px">'+o.map(x=>'<button class="chip" aria-pressed="'+((d[k]||"")===x[0])+'" data-a="pset" data-k="'+k+'" data-v="'+x[0]+'">'+esc(x[1])+"</button>").join("")+"</div>";
   const lab=x=>'<div style="font-weight:700;font-size:14px;margin-bottom:6px">'+x+"</div>";
   return '<div class="sheet" role="dialog" aria-label="'+t("peopleT")+'"><div class="sheettop"><button class="iconbtn" data-a="people" aria-label="'+t("back")+'">←</button><h1>'+(d.id?esc(d.name):t("addPerson"))+'</h1><span style="width:42px"></span></div><div class="main">'+
     f("name",t("label"),'type="text" maxlength="24"')+'<div class="inline">'+f("age",t("age"),'type="text" inputmode="numeric"')+f("height",t("height"),'type="text" inputmode="numeric"')+f("weight",t("weight"),'type="text" inputmode="decimal"')+"</div>"+
-    lab(t("goals")+' <span class="small" style="font-weight:500">'+t("pickMore")+"</span>")+'<div class="chips" style="margin-bottom:14px">'+FAM_GOALS.map(g=>'<button class="chip" aria-pressed="'+goalsOf(d).includes(g)+'" data-a="pgoal" data-v="'+g+'">'+esc(t("famGoal")[g])+"</button>").join("")+"</div>"+lab(t("activity"))+seg("act",Object.keys(FAM_ACT).map(a=>[a,t("famAct")[a]]))+lab(t("sex"))+seg("sex",[["f",t("female")],["m",t("male")],["",t("notSay")]])+lab(t("takesBox"))+'<div class="chips" style="margin-bottom:14px">'+["1","0"].map(x=>'<button class="chip" aria-pressed="'+((hasBox(d)?"1":"0")===x)+'" data-a="pset" data-k="box" data-v="'+x+'">'+t(x==="1"?"yes":"no")+"</button>").join("")+"</div>"+
+    lab(t("goals")+' <span class="small" style="font-weight:500">'+t("pickMore")+"</span>")+'<div class="chips" style="margin-bottom:14px">'+FAM_GOALS.map(g=>'<button class="chip" aria-pressed="'+goalsOf(d).includes(g)+'" data-a="pgoal" data-v="'+g+'">'+esc(t("famGoal")[g])+"</button>").join("")+"</div>"+lab(t("activity"))+'<div class="chips acts">'+Object.keys(FAM_ACT).map(a=>'<button class="chip" aria-pressed="'+((FAM_ACT[d.act]?d.act:"light")===a)+'" data-a="pset" data-k="act" data-v="'+a+'">'+esc(t("famAct")[a])+"<small>"+esc(t("actWhat")[a])+"</small></button>").join("")+'</div><p class="small" style="margin:6px 4px 14px">'+t("actNote")+"</p>"+lab(t("sex"))+seg("sex",[["f",t("female")],["m",t("male")],["",t("notSay")]])+lab(t("takesBox"))+'<div class="chips" style="margin-bottom:14px">'+["1","0"].map(x=>'<button class="chip" aria-pressed="'+((hasBox(d)?"1":"0")===x)+'" data-a="pset" data-k="box" data-v="'+x+'">'+t(x==="1"?"yes":"no")+"</button>").join("")+"</div>"+
     '<div class="info" id="pprev" aria-live="polite">'+famPreview()+'</div><button class="btn" data-a="psave">'+t("savePerson")+"</button>"+(d.id?'<button class="btn danger small" style="width:100%;margin-top:8px" data-a="pdel">'+(S.confirm==="pdel"?t("confirmDel"):t("removePerson"))+"</button>":"")+'<p class="small" style="margin:12px 4px">'+t("famNote")+"</p></div></div>"}
 
 /* ---------- prices ---------- */
